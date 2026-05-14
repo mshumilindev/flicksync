@@ -32,10 +32,10 @@ import {
   Typography,
 } from '@mui/material'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { startTransition, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { startTransition, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import ostSrc from '@/assets/ost.wav'
+import ostSrc from '@/assets/ost-optimized.wav'
 import { signOutUser } from '@/features/auth/api'
 import {
   prefetchActorDetailsQuery,
@@ -63,12 +63,11 @@ import {
 import { useAuthStore } from '@/lib/store/authStore'
 import { getLanguageFlag, LANGUAGE_OPTIONS, resolveBrowserLanguage, resolveSupportedLanguage } from '@/shared/i18n/locales'
 import { floatingControlButtonSx } from '@/shared/ui/controls/controlButtonStyles'
+import { useSoundtrack } from '@/shared/ui/controls/useSoundtrack'
 import { toHighQualityGoogleProfileImage } from '@/shared/ui/images/googleProfileImage'
 import { Tooltip } from '@/shared/ui/Tooltip'
 import { RatingsRow } from '@/shared/ui/ratings/RatingsRow'
 import { getSizedMediaImageUrl } from '@/shared/ui/images/mediaImage'
-
-const OST_VOLUME = 0.38
 
 const toYearNumber = (year: string | null) => Number(year ?? 0) || 0
 const getNormalizedRating = (rating: number | null, scale: number) =>
@@ -159,12 +158,10 @@ export const TopRightControls = () => {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  const audioRef = useRef<HTMLAudioElement | null>(null)
 
   const user = useAuthStore((state) => state.user)
   const isAuthResolved = useAuthStore((state) => state.isAuthResolved)
 
-  const [isMuted, setIsMuted] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false)
@@ -182,9 +179,14 @@ export const TopRightControls = () => {
   const toggleAbandonedMutation = useToggleAbandonedMutation(user?.uid ?? null)
   const profileQuery = useUserProfileQuery(user?.uid ?? null)
   const updatePreferencesMutation = useUpdateUserPreferencesMutation(user?.uid ?? null)
-  const effectiveMuted = typeof profileQuery.data?.soundtrackMuted === 'boolean'
-    ? profileQuery.data.soundtrackMuted
-    : isMuted
+  const { audioRef, effectiveMuted, toggleMuted } = useSoundtrack({
+    persistedMuted: profileQuery.data?.soundtrackMuted,
+    onMutedChange: (soundtrackMuted) => {
+      if (user?.uid) {
+        void updatePreferencesMutation.mutateAsync({ soundtrackMuted })
+      }
+    },
+  })
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -197,90 +199,12 @@ export const TopRightControls = () => {
   }, [searchValue])
 
   useEffect(() => {
-    const audio = audioRef.current
-
-    if (!audio) {
-      return
-    }
-
-    audio.loop = true
-    audio.preload = 'none'
-    audio.volume = OST_VOLUME
-    audio.muted = effectiveMuted
-  }, [effectiveMuted])
-
-  useEffect(() => {
     const preferredLanguage = resolveSupportedLanguage(profileQuery.data?.preferredLanguage) ?? resolveBrowserLanguage()
 
     if (i18n.resolvedLanguage !== preferredLanguage && i18n.language !== preferredLanguage) {
       void i18n.changeLanguage(preferredLanguage)
     }
   }, [i18n, profileQuery.data?.preferredLanguage])
-
-  const handleFirstInteraction = useEffectEvent(async () => {
-    const audio = audioRef.current
-
-    if (!audio || effectiveMuted) {
-      return
-    }
-
-    try {
-      await audio.play()
-    } catch {
-      // autoplay policy
-    }
-  })
-
-  useEffect(() => {
-    const audio = audioRef.current
-
-    if (!audio || effectiveMuted) {
-      return
-    }
-
-    void audio.play().catch(() => {
-      // autoplay policy
-    })
-  }, [effectiveMuted])
-
-  useEffect(() => {
-    window.addEventListener('pointerdown', handleFirstInteraction, { passive: true })
-    window.addEventListener('keydown', handleFirstInteraction)
-    window.addEventListener('touchstart', handleFirstInteraction, { passive: true })
-
-    return () => {
-      window.removeEventListener('pointerdown', handleFirstInteraction)
-      window.removeEventListener('keydown', handleFirstInteraction)
-      window.removeEventListener('touchstart', handleFirstInteraction)
-    }
-  }, [])
-
-  const handleToggleMute = async () => {
-    const audio = audioRef.current
-
-    if (!audio) {
-      return
-    }
-
-    const nextMuted = !effectiveMuted
-
-    setIsMuted(nextMuted)
-    audio.muted = nextMuted
-
-    if (user?.uid) {
-      void updatePreferencesMutation.mutateAsync({
-        soundtrackMuted: nextMuted,
-      })
-    }
-
-    if (!nextMuted) {
-      try {
-        await audio.play()
-      } catch {
-        // autoplay policy
-      }
-    }
-  }
 
   const handleLogout = async () => {
     if (isLoggingOut) {
@@ -1203,7 +1127,7 @@ export const TopRightControls = () => {
         <Tooltip title={t(effectiveMuted ? 'audio.unmute' : 'audio.mute')}>
           <IconButton
             onClick={() => {
-              void handleToggleMute()
+              void toggleMuted()
             }}
             aria-label={t(effectiveMuted ? 'audio.unmute' : 'audio.mute')}
             sx={floatingControlButtonSx}
